@@ -1,10 +1,9 @@
-package com.example.weatherapp
+package com.example.weatherapp.weather.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
-import kotlin.text.get
 
 class WeatherRepository {
     val weatherApiService= Retrofit
@@ -15,7 +14,7 @@ class WeatherRepository {
       .create(WeatherApiService::class.java)
 
 
-      suspend fun getWeatherFromApi(query:String)  = withContext(Dispatchers.IO){
-        weatherApiService.get(query = query)
-    }
+      suspend fun getWeatherFromApi(query:String)  = withContext(Dispatchers.IO) {
+          weatherApiService.get(query = query)
+      }
 }

@@ -1,6 +1,6 @@
-package com.example.weatherapp
+package com.example.weatherapp.weather.data
 
-import okhttp3.Response
+import retrofit2.Response
 import retrofit2.http.GET
 import retrofit2.http.Query
 
@@ -11,5 +11,5 @@ interface WeatherApiService {
         @Query("key") key:String="4dcea81423e84d2abc5172214252707",
         @Query("q") query:String,
         @Query("days") days:Int=4
-    ): retrofit2.Response<WeatherForecastResponse>
+    ): Response<WeatherForecastResponse>
 }

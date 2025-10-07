@@ -1,4 +1,4 @@
-package com.example.weatherapp
+package com.example.weatherapp.weather.data
 
 import com.google.gson.annotations.SerializedName
 

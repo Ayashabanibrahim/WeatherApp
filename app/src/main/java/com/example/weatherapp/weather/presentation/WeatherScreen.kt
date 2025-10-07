@@ -1,5 +1,17 @@
-package com.example.weatherapp
+package com.example.weatherapp.weather.presentation
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.provider.Settings
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -41,6 +53,8 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,29 +65,153 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.example.weatherapp.R
+import com.example.weatherapp.weather.data.CurrentWeather
+import com.example.weatherapp.weather.data.ForecastDay
+import com.example.weatherapp.weather.data.HourInfo
+import com.example.weatherapp.weather.data.NetworkResponse
+import com.example.weatherapp.weather.data.WeatherForecastResponse
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import java.text.SimpleDateFormat
+import java.util.Locale
 
 @ExperimentalMaterial3Api
 
 
+fun isLocationEnabled(context: Context): Boolean {
+    val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    return locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+            locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+fun handleLocationRequest(
+    context: Context,
+    fusedLocationClient: FusedLocationProviderClient,
+    viewModel: WeatherViewModel
+) {
+    if (ActivityCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+       ) != PackageManager.PERMISSION_GRANTED||!isLocationEnabled(context)) {
+
+        return
+    }
+    fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY,null).addOnSuccessListener { location ->
+        if (location != null) {
+            val cityName = _root_ide_package_.com.example.weatherapp.getAddressFromLatLng(
+                context,
+                location.latitude,
+                location.longitude
+            )
+            cityName?.let { viewModel.getWeather(it) }
+        }else{
+            Toast.makeText(context, "Unaple to get location", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+@SuppressLint("SuspiciousIndentation")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherScreen(viewModel: WeatherViewModel, onOpenMap: () -> Unit) {
 
 
+    val keyController= LocalSoftwareKeyboardController.current
     var city by remember {
         mutableStateOf("")
     }
 
+    val context = LocalContext.current
+    val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
 
 
-    val keyController= LocalSoftwareKeyboardController.current
+    val hasPermission = remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val prefs = context.getSharedPreferences("weather_prefs", Context.MODE_PRIVATE)
+    var askedBefore by remember { mutableStateOf(prefs.getBoolean("asked_before", false)) }
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        hasPermission.value = isGranted
+        prefs.edit().putBoolean("asked_before",true).apply()
+        if (!isGranted) {
+            Toast.makeText(context, "Permission Denied", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+
+                if(!isLocationEnabled(context)&&hasPermission.value){
+                    Toast.makeText(context, "Please enable GPS", Toast.LENGTH_LONG).show()
+                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }
+                if(isLocationEnabled(context)&&hasPermission.value&&viewModel.isHandelLocation){
+                    handleLocationRequest(context, fusedLocationClient, viewModel)
+                    Log.d( "test", "WeatherScreen:${viewModel.isHandelLocation} ")
+                    viewModel.isHandelLocation=false
+
+                }
+
+                }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+
+
+    LaunchedEffect(hasPermission.value,isLocationEnabled(context) ) {
+
+        val showRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            context as Activity,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        )
+        if(isLocationEnabled(context)&&hasPermission.value&&viewModel.isHandelLocation){
+            handleLocationRequest(context, fusedLocationClient, viewModel)
+            Log.d( "test", "WeatherScreen:${viewModel.isHandelLocation} ")
+            viewModel.isHandelLocation=false
+
+        }
+        else if (!askedBefore) {
+            launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else if (!showRationale) {
+            launcher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+         else {
+             if(!viewModel.isMassgeToasted) {
+                 Toast.makeText(context, "Location access denied", Toast.LENGTH_SHORT).show()
+                 viewModel.isMassgeToasted=true
+             }
+        }
+
+    }
+
 
     Box(
         modifier = Modifier.fillMaxSize()
@@ -187,6 +325,7 @@ fun WeatherScreen(viewModel: WeatherViewModel, onOpenMap: () -> Unit) {
 
 
 
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WeatherDetails(data: WeatherForecastResponse) {
@@ -288,8 +427,8 @@ fun WeatherDetails(data: WeatherForecastResponse) {
             TabRow(
                 selectedTabIndex = selectedIndex,
                 modifier = Modifier,
-                contentColor = Color(0xff45278b),
-                containerColor = Color(0xff45278b),
+                contentColor = Color(0xff45278b),//0xff45278b
+                containerColor = Color(0xFF2E3062),
                 indicator = { tabPosition ->
                     TabRowDefaults.Indicator(
                         Modifier.tabIndicatorOffset(
@@ -405,9 +544,9 @@ fun WeatherDetails(data: WeatherForecastResponse) {
 }
 
 private fun formateTo12Hour(time: String): String{
-    val inputFormat= SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
+    val inputFormat= SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
     val date= inputFormat.parse(time)
-    val outputFormat= SimpleDateFormat("h:aa", java.util.Locale.getDefault())
+    val outputFormat= SimpleDateFormat("h:aa", Locale.getDefault())
     return outputFormat.format(date?: return "").replace(" "," ")
 }
 @Composable
@@ -451,9 +590,9 @@ fun HourlyForecastItem(hour: HourInfo) {
     }
 }
 private fun getDayName(dateString: String): String{
-    val inputFormat= SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+    val inputFormat= SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     val date= inputFormat.parse(dateString)
-    val outputFormat= SimpleDateFormat("EEE", java.util.Locale.getDefault())
+    val outputFormat= SimpleDateFormat("EEE", Locale.getDefault())
     return outputFormat.format(date?: return "")
 }
 
@@ -752,7 +891,7 @@ fun  UVScreen(current: CurrentWeather) {
 }
 
 @Composable
-fun   SunRise(forecast: ForecastDay ) {
+fun   SunRise(forecast: ForecastDay) {
     val gradient = Brush.linearGradient(
         listOf(
             Color(0xff2e335a),
